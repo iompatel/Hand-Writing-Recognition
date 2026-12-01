@@ -37,6 +37,7 @@
 - [Deployment](#-deployment)
 - [Security](#-security)
 - [Limitations](#-limitations)
+- [License](#-license)
 
 <div align="center">
   <img src="./assets/divider.svg" alt="" width="100%">
@@ -321,6 +322,12 @@ docker run -p 5000:5000 --env-file .env handwriting-portal
 - **SQLite is single-node.** Fine for a department-scale portal; move to Postgres before horizontal scaling.
 - **Firestore sync is one-directional by default.** Restore is explicit and startup-gated.
 - **No built-in model versioning.** One checkpoint is active at a time via `OCR_CHECKPOINT`.
+
+## 📄 License
+
+MIT — see [LICENSE](./LICENSE).
+
+Trained checkpoints and datasets are not part of this repository. Tesseract language data keeps its own upstream license.
 
 <br>
 
