@@ -1,300 +1,330 @@
-# Handwriting Recognition Using RNN (CRNN + CTC)
+<div align="center">
+  <img src="./assets/hero.svg" alt="CRNN Handwriting Recognition — PyTorch CRNN + CTC with a Flask portal" width="100%">
+</div>
 
-College project with a working web portal, role-based login, SQLite storage, handwriting filters, and speech output.
+<p align="center">
+  <img alt="PyTorch" src="https://img.shields.io/badge/PyTorch-CRNN%20%2B%20CTC-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white">
+  <img alt="Flask" src="https://img.shields.io/badge/Flask-3.x-000000?style=for-the-badge&logo=flask&logoColor=white">
+  <img alt="Python" src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-44%20pytest-10b981?style=for-the-badge&logo=pytest&logoColor=white">
+</p>
 
-## Live Connectivity (Web)
+<p align="center">
+  <sub>PyTorch · CRNN · CTC decoding · Tesseract fallback · Flask · SQLite · Firebase · ReportLab</sub>
+</p>
 
-The web portal and backend API run from the same Flask service.
+<p align="center">
+  <b>From a photographed line of handwriting to searchable, exportable text.</b><br>
+  <sub>A complete transcription portal: a convolutional-recurrent network trained with CTC loss, a multilingual Tesseract fallback, per-user history, PDF exports, an admin console and optional Firestore sync.</sub>
+</p>
 
-- Web portal: https://reco-handwriting-portal.onrender.com
-- Backend API: https://reco-handwriting-portal.onrender.com/api/health
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
 
-## Main Features
+## 📖 Contents
 
-- CRNN model (CNN + BiLSTM + CTC) for handwriting recognition.
-- Login/Create Account page.
-- Two roles:
-  - `Admin`: login, view all uploads/users, add/update/delete users, see active users.
-  - `User`: login, run detection, view/edit/delete own detection history.
-- SQLite database (`data/app.db`) for users, sessions, and detection history.
-- Working browse/upload flow (drag-drop + browse files).
-- Output window showing recognized text.
-- Working speech controls (speak per result, speak all, stop, speech-rate).
-- Hybrid OCR pipeline: `auto`, `hybrid`, `rnn`, `tesseract`.
-- Multilingual OCR support via Tesseract language packs.
-- Filters/options:
-  - Grayscale
-  - Denoise
-  - Adaptive Threshold
-  - Invert Colors
-  - Contrast Boost
-  - Handwriting Boost (multi-pass)
-  - Student Notebook Mode
-  - Remove Notebook Lines
-  - Smart Text Cleanup
+- [How recognition works](#-how-recognition-works)
+- [Features](#-features)
+- [Model](#-model)
+- [Quick start](#-quick-start)
+- [Multilingual setup](#-multilingual-setup)
+- [Accounts and auth](#-accounts-and-auth)
+- [Firebase sync](#-firebase-sync)
+- [Configuration](#-configuration)
+- [API reference](#-api-reference)
+- [Training and evaluation](#-training-and-evaluation)
+- [Deployment](#-deployment)
+- [Security](#-security)
+- [Limitations](#-limitations)
 
-## Project Structure
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
 
-- `app.py` - Flask app and APIs
-- `src/database.py` - SQLite schema and initialization
-- `src/inference_service.py` - recognition + preprocessing pipeline
-- `templates/login.html` - login/create-account page
-- `templates/index.html` - main portal (user/admin)
-- `static/app.js` - portal behavior
-- `static/login.js` - auth page behavior
-- `static/styles.css` - main portal styling
-- `run_portal.sh` - safe launcher
+## 🔍 How recognition works
 
-## Quick Start (Run Project)
-
-1. Install dependencies in a virtual environment:
-
-```bash
-python3.13 -m venv .venv313
-source .venv313/bin/activate
-pip install -r requirements.txt
+```mermaid
+flowchart LR
+    U[Upload image] --> V[Validate size, pixels, type]
+    V --> P[Preprocess<br/>grayscale · normalise · resize]
+    P --> M{Checkpoint loaded?}
+    M -->|yes| C[CRNN forward pass]
+    C --> D[CTC greedy decode]
+    D --> T[Transcript + confidence]
+    M -->|no| O[Tesseract fallback]
+    O --> T
+    T --> DB[(SQLite history)]
+    T --> E[PDF / text export]
+    DB -.optional.-> F[(Firestore)]
 ```
 
-2. Start portal:
+The portal always has a working path: if no PyTorch checkpoint is present, or the checkpoint fails to load, it delegates to Tesseract instead of failing the request.
+
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
+
+## ✨ Features
+
+<table>
+  <tr>
+    <td valign="top" width="50%">
+
+**Recognition**
+- Line-level handwriting transcription
+- CRNN + CTC with a trained checkpoint
+- Multilingual Tesseract backend with per-request language selection
+- Confidence scoring per result
+- Automatic fallback when the model is unavailable
+
+    </td>
+    <td valign="top" width="50%">
+
+**Portal**
+- Drag-and-drop upload with client-side preview
+- Result history with search and detail views
+- Per-record image retrieval and PDF export
+- Bulk results export
+- Admin console for users, uploads and activity reports
+- Dark, responsive UI with no build step
+
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+
+**Accounts**
+- Local accounts with hashed passwords
+- Session cookies with secure defaults
+- Optional Google sign-in through Firebase
+- Role separation between users and admins
+- Profile avatars with upload limits
+
+    </td>
+    <td valign="top">
+
+**Operations**
+- SQLite persistence in WAL-friendly single-file form
+- Optional SQLite → Firestore sync
+- Startup restore from Firestore
+- Keep-alive pinger for free-tier hosts
+- Dockerfile and Render blueprint included
+
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
+
+## 🧠 Model
+
+`src/model.py` implements a compact CRNN:
+
+| Stage | Detail |
+|:--|:--|
+| Convolution | 7 conv layers, 64 → 512 channels, batch norm, ReLU |
+| Pooling | Height reduction with width-preserving pools to keep sequence length |
+| Sequence | 2-layer **bidirectional LSTM**, 256 hidden units |
+| Head | Linear projection to the character set |
+| Loss | CTC — no per-character alignment needed |
+| Decoding | Greedy CTC collapse (blank removal + repeat merge) |
+
+Training, checkpointing, dataset preparation and inference live in `train.py`, `src/dataset.py`, `src/checkpointing.py` and `src/inference_service.py`. Evaluation is a separate `evaluate.py` with character error rate reporting.
+
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
+
+## 🚀 Quick start
+
+Requires Python 3.11+.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+cp .env.example .env          # optional: auth, Firebase, limits
+python app.py                 # http://127.0.0.1:5000
+```
+
+Or use the helper:
 
 ```bash
 ./run_portal.sh
 ```
 
-3. Open:
+<sub>`app.py` reads `PORT`, `OCR_DB_PATH`, `OCR_CHECKPOINT`, `FLASK_SECRET_KEY` and the `OCR_MAX_*` limits from the environment. Every limit has a working default.</sub>
 
-- `http://localhost:5000/login`
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
 
-Note for Google/Firebase login:
-- Prefer `localhost` URL.
-- If you use `127.0.0.1`, add it in Firebase `Authentication -> Settings -> Authorized domains`.
+## 🌐 Multilingual setup
 
-## Multilingual Setup (Important)
-
-By default, systems often have only English OCR packs.  
-Install extra language packs locally in this project:
-
-```bash
-./scripts/install_tessdata_languages.sh --force eng osd hin spa
-```
-
-Or install a wider set (script default set):
+Tesseract languages are optional; the app reports what is installed through `GET /api/ocr/capabilities`.
 
 ```bash
 ./scripts/install_tessdata_languages.sh
 ```
 
-Then run:
+Set `OCR_TESSDATA_DIR` if your language files live outside the default path. The upload form accepts `ocr_languages` (`auto` by default), so a single deployment can serve multiple scripts.
+
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
+
+## 🔑 Accounts and auth
+
+| Variable | Purpose |
+|:--|:--|
+| `ADMIN_USERNAME` | Bootstrap administrator username |
+| `ADMIN_INITIAL_PASSWORD` | Bootstrap administrator password — set your own |
+| `FLASK_SECRET_KEY` | Signs session cookies |
+| `SESSION_COOKIE_SECURE` | Force `Secure` cookies behind HTTPS |
+
+> [!WARNING]
+> The seeded administrator exists only to get you in the first time. Set `ADMIN_INITIAL_PASSWORD` and `FLASK_SECRET_KEY` to real values, then change the password after the first login.
+
+Google sign-in is optional. Without Firebase web credentials the username/password path still works.
+
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
+
+## 🔄 Firebase sync
+
+Sync is off unless you turn it on.
+
+| Variable | Purpose |
+|:--|:--|
+| `FIREBASE_DATA_SYNC_ENABLED` | Mirror SQLite tables to Firestore |
+| `FIREBASE_RESTORE_ON_STARTUP` | Rebuild local state from Firestore on boot |
+| `FIREBASE_SYNC_ON_STARTUP` | Run one sync pass at boot |
+| `FIREBASE_SYNC_RETRY_SECONDS` | Retry interval for failed syncs |
+| `FIREBASE_DATA_COLLECTION_PREFIX` | Namespace for written collections |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` / `_PATH` | Admin credentials (secret, never commit) |
+| `FIREBASE_WEB_*` | Public web config for Google sign-in |
 
 ```bash
-OCR_TESSDATA_DIR="$PWD/data/tessdata" ./run_portal.sh
+python -m src.firebase_sync --help
 ```
 
-Before the first run, set an initial admin password (at least 8 characters):
+Sync is best-effort: a Firestore outage never blocks a transcription.
+
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
+
+## ⚙️ Configuration
+
+All values are optional except the secret key in a real deployment.
+
+| Group | Keys | Controls |
+|:--|:--|:--|
+| **Model** | `OCR_CHECKPOINT`, `OCR_DEVICE` | Weights path and CPU/CUDA selection |
+| **Limits** | `OCR_MAX_FILE_BYTES`, `OCR_MAX_REQUEST_BYTES`, `OCR_MAX_FILES`, `OCR_MAX_IMAGE_PIXELS`, `OCR_MAX_TOTAL_PIXELS`, `OCR_MAX_DECODED_BYTES`, `OCR_MAX_AVATAR_PIXELS` | Decompression-bomb and upload guards |
+| **Concurrency** | `OCR_MAX_CONCURRENCY` | Parallel inference bound |
+| **Storage** | `OCR_DB_PATH`, `OCR_UPLOAD_DIR` | SQLite file and upload directory |
+| **Languages** | `OCR_TESSDATA_DIR` | Tesseract language data |
+| **Keep-alive** | `KEEP_ALIVE_ENABLED`, `KEEP_ALIVE_URL`, `KEEP_ALIVE_INTERVAL_SECONDS`, `RENDER_EXTERNAL_URL` | Self-ping on free-tier hosts |
+
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
+
+## 🔌 API reference
+
+| Method | Path | Purpose |
+|:--|:--|:--|
+| `GET` | `/` | Upload and recognise |
+| `POST` | `/api/predict` | Transcribe one or more images |
+| `GET` | `/api/history` | Current user's records |
+| `GET` | `/api/history/<id>` | One record |
+| `GET` | `/api/history/<id>/image` | Original upload |
+| `GET` | `/api/history/<id>/export/pdf` | Per-record PDF |
+| `POST` | `/api/export/results/pdf` | Bulk PDF export |
+| `GET` | `/api/ocr/capabilities` | Installed languages and backend |
+| `GET` | `/api/me` | Session identity |
+| `POST` | `/api/auth/login` | Password login |
+| `POST` | `/api/auth/register` | Create account |
+| `POST` | `/api/auth/firebase-login` | Google/Firebase exchange |
+| `POST` | `/api/auth/logout` | End session |
+| `POST` | `/api/profile/avatar` | Upload avatar |
+| `GET` | `/api/admin/overview` | Admin metrics |
+| `GET` | `/api/admin/users` | User list |
+| `GET` | `/api/admin/uploads` | Upload log |
+| `GET` | `/api/admin/activity-report` | Activity report |
+| `POST` | `/api/admin/firebase-sync` | Trigger a sync pass |
+| `GET` | `/api/health` | Liveness |
+
+Admin routes require an administrator session; history routes are scoped to the signed-in user.
+
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
+
+## 🏋️ Training and evaluation
 
 ```bash
-export ADMIN_INITIAL_PASSWORD="choose-a-long-random-password"
+# build a dataset from public + local + historical samples
+python scripts/prepare_training_dataset.py
+python scripts/generate_synthetic_dataset.py
+
+# train and checkpoint
+python train.py --help
+
+# measure character error rate
+python evaluate.py --checkpoint checkpoints/best.pt
 ```
 
-In the portal:
-- choose `OCR Engine` = `Auto` (recommended) or `Hybrid`
-- set `OCR Language Codes` like `eng+hin+spa`
+`requirements.txt` pins the runtime stack; training additionally benefits from a CUDA device. Checkpoints are written outside version control and selected at runtime with `OCR_CHECKPOINT`.
 
-## Initial Admin Account
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
 
-On first run, the database creates one admin account from environment variables:
-
-- Username: `ADMIN_USERNAME` (default `admin`)
-- Password: `ADMIN_INITIAL_PASSWORD` (minimum 8 characters when set)
-
-If no admin exists and `ADMIN_INITIAL_PASSWORD` is unset, startup creates a random one-time password and prints it once in the server log.
-Change the password from the admin panel after first login. Password reset by username alone was removed on purpose: it let anyone take over any account.
-
-## Google Login (Firebase Auth)
-
-This project now supports **Continue with Google** on the login page.
-
-1. In Firebase Console:
-- Enable **Authentication -> Sign-in method -> Google**.
-- Add your local/prod domain in **Authentication -> Settings -> Authorized domains**.
-
-2. Export Firebase web SDK keys (for frontend):
+## ☁️ Deployment
 
 ```bash
-export FIREBASE_WEB_API_KEY="..."
-export FIREBASE_WEB_AUTH_DOMAIN="your-project.firebaseapp.com"
-export FIREBASE_WEB_PROJECT_ID="your-project-id"
-export FIREBASE_WEB_APP_ID="..."
+docker build -t handwriting-portal .
+docker run -p 5000:5000 --env-file .env handwriting-portal
 ```
 
-Optional keys:
-- `FIREBASE_WEB_STORAGE_BUCKET`
-- `FIREBASE_WEB_MESSAGING_SENDER_ID`
+`render.yaml` describes a Render web service; `firebase.json` and `firestore.rules` cover Firebase hosting/auth if you use it. On a free tier, enable the keep-alive pinger so the instance does not sleep mid-demo.
 
-3. Export Firebase Admin credentials (for backend ID token verify):
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
 
-Use either JSON string:
+## 🔐 Security
 
-```bash
-export FIREBASE_SERVICE_ACCOUNT_JSON='{"type":"service_account","project_id":"...","private_key_id":"...","private_key":"-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n","client_email":"...","client_id":"...","auth_uri":"https://accounts.google.com/o/oauth2/auth","token_uri":"https://oauth2.googleapis.com/token"}'
-```
+- Password hashes only — no plaintext credentials in the database.
+- Session cookies are `HttpOnly` and `SameSite=Lax`, with `Secure` controlled by `SESSION_COOKIE_SECURE`.
+- Upload validation covers byte size, total request size, file count, pixel count and decoded byte size before inference.
+- File names are sanitised and stored under a controlled upload directory.
+- Admin routes are role-checked server-side, not in the template.
+- Firebase service-account JSON is read from the environment or a git-ignored path.
+- CSV and PDF exports escape user-controlled text.
 
-or JSON file path:
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+</div>
 
-```bash
-export FIREBASE_SERVICE_ACCOUNT_PATH="/absolute/path/to/service-account.json"
-```
+## ⚠️ Limitations
 
-If any required Firebase setting is missing, normal username/password login still works and Google button stays disabled.
+- **Handwriting is hard.** Accuracy drops sharply on cursive, low-contrast scans and skewed phone photos. The confidence score is a guide, not a guarantee.
+- **Line-level, not layout-aware.** Multi-column pages and tables are not reconstructed; crop to a line for the best result.
+- **Tesseract fallback is print-oriented.** It keeps the portal usable without weights but performs poorly on cursive.
+- **SQLite is single-node.** Fine for a department-scale portal; move to Postgres before horizontal scaling.
+- **Firestore sync is one-directional by default.** Restore is explicit and startup-gated.
+- **No built-in model versioning.** One checkpoint is active at a time via `OCR_CHECKPOINT`.
 
-## Firebase Data Sync (SQLite -> Firestore)
+<br>
 
-All app tables can be mirrored to Firebase Firestore:
-- `users`
-- `user_sessions`
-- `detection_history`
-- `admin_activity_logs`
-
-Enable with environment variables:
-
-```bash
-export FIREBASE_DATA_SYNC_ENABLED="true"
-export FIREBASE_SYNC_ON_STARTUP="true"
-export FIREBASE_RESTORE_ON_STARTUP="true"
-export FIREBASE_SYNC_RETRY_SECONDS="300"
-export FIREBASE_DATA_COLLECTION_PREFIX="reco_prod"
-```
-
-Optional OCR resource limits:
-
-```bash
-export OCR_MAX_TOTAL_PIXELS="40000000"
-export OCR_MAX_DECODED_BYTES="160000000"
-export OCR_MAX_AVATAR_PIXELS="16000000"
-```
-
-Before enabling sync in production, confirm these Firebase settings:
-- `Build -> Firestore Database` created (Native mode)
-- Google Cloud me `Cloud Firestore API` enabled for your project
-
-How it works:
-- Every write/commit syncs only the changed rows to Firestore; deleting a user triggers one full reconcile so cascade-deleted history and sessions disappear remotely too.
-- On server startup, a full sync runs once (when `FIREBASE_SYNC_ON_STARTUP=true`).
-- On server startup, optional restore from Firestore seeds SQLite only when the database has no application rows. A persistent recovery marker blocks outbound sync until restore succeeds, and restored browser sessions are invalidated.
-- If Firebase temporarily fails, the next write after `FIREBASE_SYNC_RETRY_SECONDS` performs a full reconciliation.
-- Admin can trigger manual full sync:
-  - `POST /api/admin/firebase-sync`
-
-Firestore collection naming:
-- `<prefix>_users`
-- `<prefix>_user_sessions`
-- `<prefix>_detection_history`
-- `<prefix>_admin_activity_logs`
-
-Lock the database down before syncing. Deploy the included rules, which deny all direct client access; the backend uses the Admin SDK, which bypasses them:
-
-```bash
-firebase deploy --only firestore:rules
-```
-
-Without this, anyone who can reach the Firestore project could write an admin user that the next restore would import.
-
-## Deploy Live (Render + Firebase)
-
-This repo already contains `render.yaml` with a persistent disk + Firebase env placeholders. The disk requires a paid Render instance type; the blueprint uses `starter`.
-
-1. Push this project to GitHub.
-2. In Render Dashboard, choose **New -> Blueprint** and connect the repo.
-3. While creating service, set these required env vars:
-   - `ADMIN_INITIAL_PASSWORD` (optional, at least 8 characters; Render generates one when the blueprint is used. If it is missing, the app creates the first admin with a random one-time password and prints it in the deploy log.)
-   - `FIREBASE_SERVICE_ACCOUNT_JSON` (full service-account JSON string)
-   - `FIREBASE_WEB_API_KEY`
-   - `FIREBASE_WEB_AUTH_DOMAIN`
-   - `FIREBASE_WEB_PROJECT_ID`
-   - `FIREBASE_WEB_APP_ID`
-4. Firebase side checks:
-   - Firestore Database created (Native mode)
-   - Cloud Firestore API enabled
-5. Keep these enabled:
-   - `FIREBASE_DATA_SYNC_ENABLED=true`
-   - `FIREBASE_SYNC_ON_STARTUP=true`
-   - `FIREBASE_RESTORE_ON_STARTUP=true`
-   - `FIREBASE_SYNC_RETRY_SECONDS=300`
-6. Deploy.
-   - The included Render image is Tesseract-only: it intentionally excludes PyTorch and model checkpoints. Use a separate model-enabled image if production must run the CRNN engine.
-7. After deploy, run one manual full sync once:
-   - Login as admin
-   - `POST /api/admin/firebase-sync`
-8. Verify:
-   - `GET /api/health` should show:
-     - `"firebase_google_enabled": true`
-     - `"firebase_data_sync_configured": true`
-     - `"firebase_data_sync_enabled": true`
-
-### Keep-alive bot
-
-The backend pings its own `/api/health` every 4 minutes so a host that idles services after 5 minutes never puts it to sleep. On Render it needs no configuration: `RENDER_EXTERNAL_URL` is picked up automatically.
-
-- `KEEP_ALIVE_ENABLED=false` disables the bot.
-- `KEEP_ALIVE_URL` overrides the public URL (default: `RENDER_EXTERNAL_URL`).
-- `KEEP_ALIVE_INTERVAL_SECONDS` changes the ping interval (60–3600, default `240`).
-
-The bot keeps a running service awake; if the service is already asleep, only an outside request can wake it. Keep an external uptime monitor as a backup if the instance must never cold-start.
-
-## High-Accuracy Training (Public + Local + History)
-
-Recognition can be improved a lot with larger, diverse data, but **100% error-free OCR for every handwriting/language is not realistic**.
-Use this pipeline to significantly reduce errors in real notebook images.
-
-1. Install extra training dependency:
-
-```bash
-pip install datasets
-```
-
-2. Generate stronger synthetic line-level data:
-
-```bash
-python3 scripts/generate_synthetic_dataset.py --out-dir data/synthetic_plus
-```
-
-3. Build merged dataset using:
-- public internet dataset(s) from HuggingFace (`--hf-source`)
-- local synthetic labels (`--local-metadata`)
-- optional high-confidence portal history (`--include-history`)
-
-```bash
-python3 scripts/prepare_training_dataset.py \
-  --out-dir data/training_mix \
-  --hf-source "Teklia/IAM-line||train" \
-  --local-metadata "data/synthetic_plus/labels.csv|data/synthetic_plus" \
-  --include-history \
-  --db-path data/app.db \
-  --upload-root data/uploads
-```
-
-4. Train CRNN with scheduler + augmentations:
-
-```bash
-python3 train.py \
-  --metadata data/training_mix/labels.csv \
-  --data-root data/training_mix \
-  --img-width 256 \
-  --img-height 64 \
-  --epochs 35 \
-  --batch-size 48 \
-  --checkpoint-dir checkpoints/robust
-```
-
-5. Run portal with new checkpoint:
-
-```bash
-OCR_CHECKPOINT=checkpoints/robust/best.pt ./run_portal.sh
-```
-
-## Troubleshooting
-
-- If site does not open, confirm server log shows `Running on http://localhost:5000`.
-- For local run, open `http://localhost:5000/login` first when testing Firebase Google login.
-- If prediction fails with `No module named 'torch'`, run using `.venv313` and reinstall requirements.
-- If checkpoint is missing, train first or use existing `checkpoints/fix2/best.pt`.
+<div align="center">
+  <img src="./assets/divider.svg" alt="" width="100%">
+  <sub>Train it, ship it, and keep the fallback.</sub>
+</div>
